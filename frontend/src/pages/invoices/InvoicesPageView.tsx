@@ -149,6 +149,7 @@ import {
   discountProblem,
   fieldProblemMessage,
   formatMoneyLimit,
+  isBelowMinimum,
   isZeroTotalBill,
   lineAmountProblem,
   priceProblem,
@@ -782,6 +783,7 @@ export default function InvoicesPage() {
   const totalLines = items.flatMap((item): InvoiceTotalLine[] => {
     const product = products.find((entry) => entry.id === Number(item.productId));
     if (!product) return [];
+    if (lineBelowMinimum(item)) return [];
     // A quote names no physical units yet; an invoice uses its selected serials.
     const quantity = lineNeedsSerials(item, product, { isQuote, unserialed: unserialedOnEdit }) ? item.serials.length : Number(item.quantity);
     return [{
@@ -1245,6 +1247,11 @@ export default function InvoicesPage() {
     return discountProblem(item.discount_value, item.discount_type, lineAmountBeforeGst(item));
   }
 
+  /** True while a line's quantity or price is too low to save, so its money counts as 0 (#1938). */
+  function lineBelowMinimum(item: InvoiceFormItem): boolean {
+    return isBelowMinimum(lineFieldProblem(item, 'quantity')) || isBelowMinimum(lineFieldProblem(item, 'price'));
+  }
+
   /**
    * True when a line's total (including GST) or unit price alone reaches the
    * server's ₹10 crore storage limit (#1518). Only checked once the line has a
@@ -1290,7 +1297,13 @@ export default function InvoicesPage() {
     return formatCurrency(lineAmountBeforeGst(item) ?? 0, activeCurrencyCode);
   }
 
-  /** A field's problem once a save was refused for it, for as long as it lasts. */
+  /** Says a quantity or price is too low as its box is left (#1938). A press on a control ends first, so the message can't move it away (#1373). */
+  function checkLeftField(event: React.FocusEvent<HTMLInputElement>) {
+    const field = event.currentTarget;
+    runAfterPress(field.id, () => fieldErrors.checkLeft(field));
+  }
+
+  /** A field's problem once a save was refused for it, or its box was left with it, for as long as it lasts. */
   function shownLineProblem(item: InvoiceFormItem, field: LineField): ComposerProblemKind | null {
     if (!fieldErrors.errors[lineFieldId(field, item.id)]) return null;
     return lineFieldProblem(item, field) ?? checkProblem(field);
@@ -1318,7 +1331,7 @@ export default function InvoicesPage() {
   items.forEach((item, index) => {
     LINE_FIELDS.forEach((field) => {
       const kind = shownLineProblem(item, field);
-      if (kind) {
+      if (kind && !fieldErrors.leftIds.has(lineFieldId(field, item.id))) {
         const typed = field === 'product' ? lineItemProblem(item) : null;
         submitProblems.push({
           kind,
@@ -3137,7 +3150,7 @@ export default function InvoicesPage() {
         const gstRate = lineGstRateFor(item, selectedProduct);
         /* An old line whose item's rate changed since it was billed says so (#1390). */
         const rateChange = billedRateChange(item, selectedProduct);
-        const { lineTotal } = computeLineTotal({
+        const lineTotal = lineBelowMinimum(item) ? 0 : computeLineTotal({
           unitPrice,
           quantity: Number(quantityValue || 0),
           gstRate,
@@ -3145,7 +3158,7 @@ export default function InvoicesPage() {
           discountType: item.discount_type,
           discountValue: lineFieldProblem(item, 'discount') ? undefined : Number(item.discount_value),
           interstateSupply: composerInterstateSupply,
-        });
+        }).lineTotal;
         /* Each message follows its own field: right under it on a phone, and
            in one row under the line's fields, column by column, on wider
            screens (styles.css, .line-item__error). */
@@ -3299,6 +3312,7 @@ export default function InvoicesPage() {
                 disabled={tracked}
                 title={tracked ? 'Quantity follows the serial numbers' : undefined}
                 onChange={(event) => updateItem(item.id, 'quantity', event.target.value)}
+                onBlur={checkLeftField}
                 ref={(input) => input?.setCustomValidity(
                   lineFieldProblem(item, 'quantity') === 'line-amount-max'
                     ? fieldProblemMessage('line-amount-max', '', undefined, '', moneyLimitText) ?? ''
@@ -3321,6 +3335,7 @@ export default function InvoicesPage() {
                 min="0"
                 value={item.unit_price}
                 onChange={(event) => updateItem(item.id, 'unit_price', event.target.value)}
+                onBlur={checkLeftField}
                 placeholder={selectedProduct ? String(selectedProduct.price) : '0.00'}
                 /* A blank price saves at the catalogue price, and at ₹0 when that is 0. */
                 ref={(input) => input?.setCustomValidity(lineFieldProblem(item, 'price') === 'price-missing' ? 'Enter a price' : '')}

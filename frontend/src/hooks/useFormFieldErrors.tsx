@@ -50,6 +50,17 @@ function clearMark(el: Element | null) {
 }
 
 /**
+ * Whether a marked field keeps its mark. One the save refused keeps it until it is
+ * valid. One marked as it was left (`checkLeft`) keeps it only while its value is
+ * below the minimum: once emptied, it waits for the save like any empty field.
+ */
+export function staysMarked(validity: Pick<ValidityState, 'valid' | 'rangeUnderflow'>, left: boolean): boolean {
+  return left ? validity.rangeUnderflow : !validity.valid;
+}
+
+const NO_IDS: ReadonlySet<string> = new Set();
+
+/**
  * Keeps a form's Save button enabled and tells the user what is missing when
  * they press it. A disabled button does not say which field holds it back.
  *
@@ -67,6 +78,7 @@ function clearMark(el: Element | null) {
  */
 export function useFormFieldErrors({ revealFirst = true }: { revealFirst?: boolean } = {}) {
   const [errors, setErrors] = useState<FieldErrors>({});
+  const [leftIds, setLeftIds] = useState(NO_IDS);
   const pending = useRef<Control[] | null>(null);
   const marked = useRef<Set<Control>>(new Set());
 
@@ -82,6 +94,7 @@ export function useFormFieldErrors({ revealFirst = true }: { revealFirst?: boole
       if (el.id) next[el.id] = messageFor(el);
     });
     setErrors(next);
+    setLeftIds(NO_IDS);
     const first = failed[0];
     if (first && revealFirst) {
       first.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -109,7 +122,7 @@ export function useFormFieldErrors({ revealFirst = true }: { revealFirst?: boole
     if (marked.current.size === 0) return;
     const stillInvalid = new Set<Control>();
     marked.current.forEach((el) => {
-      if (el.isConnected && !el.disabled && !el.validity.valid) stillInvalid.add(el);
+      if (el.isConnected && !el.disabled && staysMarked(el.validity, leftIds.has(el.id))) stillInvalid.add(el);
       else clearMark(el);
     });
     if (stillInvalid.size === marked.current.size) return;
@@ -120,6 +133,19 @@ export function useFormFieldErrors({ revealFirst = true }: { revealFirst?: boole
       return next;
     });
   });
+
+  /**
+   * Marks a field that is left with a value below its minimum, before any save
+   * (#1938). The other fields keep their marks, which `flush()` would take away.
+   * `leftIds` names the fields marked this way: no save was refused for them yet.
+   */
+  const checkLeft = useCallback((el: HTMLInputElement) => {
+    if (!el.isConnected || !el.validity.rangeUnderflow || marked.current.has(el)) return;
+    markInvalid(el);
+    marked.current.add(el);
+    setLeftIds((current) => new Set(current).add(el.id));
+    setErrors((current) => ({ ...current, [el.id]: messageFor(el) }));
+  }, []);
 
   /** Takes a field's message and mark away now, before it is valid (its text was changed, so the message is about the old one, #1252). */
   const dismiss = useCallback((id: string) => {
@@ -136,7 +162,7 @@ export function useFormFieldErrors({ revealFirst = true }: { revealFirst?: boole
     });
   }, []);
 
-  return { errors, onInvalidCapture, flush, dismiss };
+  return { errors, leftIds, onInvalidCapture, flush, checkLeft, dismiss };
 }
 
 /**

@@ -14,6 +14,7 @@ import {
   fieldProblemMessage,
   formatMoneyLimit,
   inPageOrder,
+  isBelowMinimum,
   isMoneyTooLarge,
   isZeroTotalBill,
   lineAmountProblem,
@@ -28,7 +29,7 @@ import {
   type ComposerProblem,
   type ProblemProduct,
 } from './composerProblems';
-import { computeLineTotal } from '../../utils/invoiceTotals';
+import { computeInvoiceTotals, computeLineTotal } from '../../utils/invoiceTotals';
 
 describe('composerSubmitReason', () => {
   it('is empty when nothing stops the save', () => {
@@ -509,5 +510,38 @@ describe('zero-total bill confirmation (#1543)', () => {
       cancelText: 'Go back',
     });
     expect(zeroTotalBillCopy('INR', 'purchase').title).toBe('Save a bill of ₹0.00?');
+  });
+});
+
+describe('isBelowMinimum (#1938)', () => {
+  it('is true for a quantity or price below the lowest that saves', () => {
+    expect(isBelowMinimum(quantityProblem('-1', false))).toBe(true);
+    expect(isBelowMinimum(quantityProblem('0', false))).toBe(true);
+    expect(isBelowMinimum(quantityProblem('-0.5', true))).toBe(true);
+    expect(isBelowMinimum(quantityProblem('0', true))).toBe(true);
+    expect(isBelowMinimum(priceProblem('-100', 250))).toBe(true);
+  });
+
+  it('is false for a value that saves, an empty box and the other problems', () => {
+    expect(isBelowMinimum(quantityProblem('2', false))).toBe(false);
+    expect(isBelowMinimum(quantityProblem('0.5', true))).toBe(false);
+    expect(isBelowMinimum(quantityProblem('', false))).toBe(false);
+    expect(isBelowMinimum(quantityProblem('1.5', false))).toBe(false);
+    expect(isBelowMinimum(priceProblem('0', 250))).toBe(false);
+    expect(isBelowMinimum(priceProblem('', 0))).toBe(false);
+    expect(isBelowMinimum('line-amount-max')).toBe(false);
+  });
+
+  it('leaves the other lines of the bill as its total', () => {
+    const lines = [
+      { quantity: '-1', price: '150' },
+      { quantity: '2', price: '-100' },
+      { quantity: '2', price: '100' },
+    ];
+    const counted = lines
+      .filter((line) => !isBelowMinimum(quantityProblem(line.quantity, false)) && !isBelowMinimum(priceProblem(line.price, 150)))
+      .map((line) => ({ quantity: Number(line.quantity), unitPrice: Number(line.price), gstRate: 18 }));
+    const totals = computeInvoiceTotals(counted, { taxInclusive: false, interstateSupply: false, discountMode: 'before_tax' });
+    expect(totals).toMatchObject({ taxableAmount: 200, taxAmount: 36, total: 236 });
   });
 });

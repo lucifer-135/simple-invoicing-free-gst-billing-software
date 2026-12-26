@@ -210,6 +210,15 @@ export function priceProblem(value: string, catalogPrice: number | null): Compos
 }
 
 /**
+ * True when a quantity or price is below the lowest one that saves (#1938): its
+ * line counts as 0, so no amount goes negative. A problem that leaves the amount
+ * above 0, such as 1.5 of a whole-number item, keeps it.
+ */
+export function isBelowMinimum(kind: ComposerProblemKind | null): boolean {
+  return kind === 'quantity-min' || kind === 'quantity-positive' || kind === 'price-min';
+}
+
+/**
  * A line's discount (#1277). A flat amount comes off the line before GST, so it
  * can't be more than that line amount; equal to it is allowed, as on the server.
  * `lineAmount` is null while the line can't be worked out yet (no product, a

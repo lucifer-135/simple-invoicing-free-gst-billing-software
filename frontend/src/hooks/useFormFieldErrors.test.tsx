@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToString } from 'react-dom/server';
-import { FieldError, LineFieldErrors, fieldErrorMessage } from './useFormFieldErrors';
+import { FieldError, LineFieldErrors, fieldErrorMessage, staysMarked } from './useFormFieldErrors';
 
 describe('FieldError', () => {
   it('renders nothing for a field that passed', () => {
@@ -47,6 +47,24 @@ describe('fieldErrorMessage', () => {
   it('falls back to the browser message', () => {
     expect(fieldErrorMessage({ ...valid, stepMismatch: true }, { validationMessage: 'Enter a valid value.', step: '0.5' }))
       .toBe('Enter a valid value.');
+  });
+});
+
+describe('staysMarked', () => {
+  const passes = { valid: true, rangeUnderflow: false };
+  const belowMin = { valid: false, rangeUnderflow: true };
+  const failsOtherwise = { valid: false, rangeUnderflow: false };
+
+  it('keeps a field the save refused until it is valid', () => {
+    expect(staysMarked(belowMin, false)).toBe(true);
+    expect(staysMarked(failsOtherwise, false)).toBe(true);
+    expect(staysMarked(passes, false)).toBe(false);
+  });
+
+  it('keeps a field marked as it was left only while it is below its minimum, so an empty box waits for the save', () => {
+    expect(staysMarked(belowMin, true)).toBe(true);
+    expect(staysMarked(failsOtherwise, true)).toBe(false);
+    expect(staysMarked(passes, true)).toBe(false);
   });
 });
 
